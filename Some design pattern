@@ -1,0 +1,36 @@
+Trong một dự án camera (đặc biệt là camera nhúng, ô tô hoặc pipeline streaming độ trễ thấp), các design pattern thường xoay quanh quản lý vòng đời, truyền dữ liệu ít copy, cách ly phần cứng và đồng bộ đa luồng.
+
+1. Điều phối vòng đời & luồng xử lý
+State / FSM: Quản lý trạng thái camera/stream (IDLE → INIT → STREAMING → PAUSED → ERROR → RECOVERING). Rất hữu ích khi xử lý hot-plug, timeout frame, đổi độ phân giải hoặc chuyển đổi nguồn camera.
+
+Pipeline (Chain / Stage): Tách luồng xử lý thành các chặng nối tiếp nhau: Capture → ISP/Format Convert → Encode/Render → Mux/Transport. Mỗi chặng dễ đo latency, bật/tắt hoặc thay thế riêng.
+
+2. Bộ nhớ, tài nguyên & hiệu năng
+RAII (Resource Acquisition Is Initialization): Bắt buộc trong C++ cho fd, DMA/ION buffer, handle, mutex, surface — tránh leak khi có nhánh lỗi hoặc disconnect bất ngờ.
+
+Object Pool / Buffer Pool: Cấp phát sẵn một tập buffer có giới hạn, tái sử dụng qua cơ chế acquire/release (hoặc ref-count) thay vì malloc/new liên tục theo từng frame.
+
+Producer–Consumer (Bounded Queue): Tách luồng nhận frame (ưu tiên real-time, tránh drop muộn) khỏi luồng encode/ghi file/gửi mạng. Thường đi kèm chính sách drop rõ ràng (ví dụ: drop frame cũ nhất khi queue đầy để giữ độ trễ thấp).
+
+3. Tách tầng & giao tiếp liên thành phần
+HAL / Adapter: Bọc SDK/driver/chipset phía dưới (V4L2, Camera HAL, vendor library) về một interface chuẩn của dự án để đổi phần cứng không kéo theo sửa tầng nghiệp vụ/UI.
+
+Facade: Gom chuỗi thao tác khởi tạo phức tạp (open device, negotiate format, allocate buffer, start stream) sau một API gọn cho caller.
+
+Proxy / Stub: Đại diện cho service ở xa qua IPC/RPC (Binder, SOME/IP, gRPC, socket), che giấu serialize, reconnect hoặc kiểm soát quyền truy cập.
+
+4. Sự kiện, cấu hình & mở rộng
+Observer / Pub-Sub (Event Bus): Đẩy thông báo bất đồng bộ như onFrameReady, onError, onResolutionChanged, onSignalLost tới UI, recorder hoặc module giám sát mà không tạo phụ thuộc vòng.
+
+Factory: Tạo đúng đối tượng theo cấu hình runtime (loại camera, codec, sink output, transport).
+
+Strategy: Hoán đổi thuật toán mà không sửa luồng chính (VD: chính sách retry, chiến lược chọn profile bitrate, cơ chế fallback khi mất kết nối).
+
+5. Những cạm bẫy hay gặp ở dự án camera
+Giữ buffer quá lâu ở tầng trên (UI/callback): Làm cạn pool, gây stall ngay ở driver/capture.
+
+Callback chạy sai thread / giữ lock khi gọi ra ngoài: Dễ gây deadlock giữa thread capture, IPC và UI.
+
+Chia nhỏ pattern quá mức trên hot path: Quá nhiều virtual call hoặc wrapper nhỏ có thể làm code khó trace latency hơn.
+
+Nếu bạn đang thiết kế cho một phần cụ thể (ví dụ: quản lý buffer pool, FSM reconnect, hay tách IPC với HMI/service), mình có thể phác thảo khung class/sequence cho phần đó.
